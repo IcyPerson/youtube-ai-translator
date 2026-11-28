@@ -397,7 +397,10 @@ async function translateGoogleFree(texts) {
         body: `q=${encodeURIComponent(combined)}`
       }, 15000);
     } catch (fetchErr) {
-      // اگر کورس یا نتورک داد یعنی گوگل آی‌پی را محدود (Redirect به کپچا) کرده است
+      if (fetchErr.message === 'DIRECT_HOST_NOT_INSTALLED' || fetchErr.message === 'ERR_TIMEOUT') {
+        throw fetchErr;
+      }
+      // Other connection failures are reported as a Google endpoint/network block.
       throw new Error('GOOGLE_CAPTCHA_OR_BLOCKED');
     }
 
@@ -418,6 +421,8 @@ async function translateGoogleFree(texts) {
     console.error('[ytfa] Google batch request failed:', e);
     if (
       e.message === 'GOOGLE_CAPTCHA_OR_BLOCKED' ||
+      e.message === 'DIRECT_HOST_NOT_INSTALLED' ||
+      e.message === 'ERR_TIMEOUT' ||
       e.message === 'ERR_NETWORK' ||
       e.message === 'ERR_429' ||
       e.message === 'ERR_AUTH' ||
