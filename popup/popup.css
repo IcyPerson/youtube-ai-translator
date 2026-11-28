@@ -1336,3 +1336,20 @@ mark.hl-word {
   margin-top: 4px;
   line-height: 1.4;
 }
+
+/* ─── Network mode notice ───────────────────────────────── */
+.network-check {
+  align-items: flex-start;
+}
+
+.network-check span {
+  line-height: 1.7;
+}
+
+.network-warning {
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 107, 107, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 107, 107, 0.06);
+  color: #d6a0a0;
+}
