@@ -38,7 +38,6 @@ async function throttleRequest(rpm) {
 
 const DEFAULTS = {
   enabled: true,
-  ignoreBrowserProxy: false,
   provider: 'google_free',
   apiKey: '',
   geminiApiKey: '',
@@ -390,13 +389,13 @@ async function translateGoogleFree(texts) {
     let res;
     try {
       // ارسال متد POST برای جلوگیری از خطای URI Too Long و پایداری بیشتر
-      res = await fetch(url, { 
+      res = await fetchWithTimeout(url, { 
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded'
         },
         body: `q=${encodeURIComponent(combined)}`
-      });
+      }, 15000);
     } catch (fetchErr) {
       // اگر کورس یا نتورک داد یعنی گوگل آی‌پی را محدود (Redirect به کپچا) کرده است
       throw new Error('GOOGLE_CAPTCHA_OR_BLOCKED');
@@ -441,24 +440,113 @@ async function translateGoogleFree(texts) {
   return out;
 }
 
-/** Helper function to wrap fetch with AbortController timeout */
-async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    return res;
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      console.warn(`[ytfa] ⏱️ Fetch request timed out after ${timeoutMs}ms`);
-      throw new Error('ERR_TIMEOUT');
+/* Requests are performed by a native client so Chrome proxy extensions cannot
+ * intercept them. OS-level VPN/TUN routing still applies.
+ */
+const NATIVE_HOST_NAME = 'com.icyperson.youtube_ai_translator_direct';
+
+function nativeFetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let meta = null;
+    const chunks = [];
+    const requestId = `ytfa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    let port;
+    const timer = setTimeout(() => finish(new Error('ERR_TIMEOUT')), Math.max(1000, timeoutMs + 5000));
+
+    function finish(error, response) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { port?.disconnect(); } catch (_) {}
+      if (error) reject(error);
+      else resolve(response);
     }
-    throw err;
-  } finally {
-    clearTimeout(timer);
+
+    try {
+      port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+      port.onMessage.addListener((message) => {
+        if (!message || message.id !== requestId) return;
+        if (message.type === 'start') {
+          meta = message;
+        } else if (message.type === 'chunk') {
+          chunks.push(String(message.data || ''));
+        } else if (message.type === 'done') {
+          if (!meta) return finish(new Error('NATIVE_HOST_INVALID_RESPONSE'));
+          const body = chunks.join('');
+          finish(null, {
+            ok: meta.ok === true,
+            status: Number(meta.status) || 0,
+            text: async () => body,
+            json: async () => JSON.parse(body)
+          });
+        } else if (message.type === 'error') {
+          finish(new Error(String(message.message || 'NATIVE_HOST_REQUEST_FAILED')));
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (!settled) finish(new Error(chrome.runtime.lastError?.message || 'NATIVE_HOST_DISCONNECTED'));
+      });
+
+      const headers = {};
+      if (options.headers) {
+        if (options.headers instanceof Headers) {
+          options.headers.forEach((value, key) => { headers[key] = value; });
+        } else {
+          for (const [key, value] of Object.entries(options.headers)) headers[key] = String(value);
+        }
+      }
+      port.postMessage({
+        type: 'fetch',
+        id: requestId,
+        url: String(url),
+        method: String(options.method || 'GET').toUpperCase(),
+        headers,
+        body: typeof options.body === 'string' ? options.body : null,
+        timeoutMs
+      });
+    } catch (error) {
+      finish(new Error(String(error.message || error)));
+    }
+  });
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  try {
+    return await nativeFetchWithTimeout(url, options, timeoutMs);
+  } catch (error) {
+    if (error.message === 'ERR_TIMEOUT') throw error;
+    if (/Specified native messaging host not found|Native host has exited|native messaging host/i.test(error.message)) {
+      throw new Error('DIRECT_HOST_NOT_INSTALLED');
+    }
+    throw error;
   }
 }
 
+async function checkNativeHost() {
+  return new Promise((resolve) => {
+    let complete = false;
+    let port;
+    const timer = setTimeout(() => finish(false, 'NATIVE_HOST_TIMEOUT'), 2000);
+    function finish(ready, error = '') {
+      if (complete) return;
+      complete = true;
+      clearTimeout(timer);
+      try { port?.disconnect(); } catch (_) {}
+      resolve({ ready, error });
+    }
+    try {
+      port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+      port.onMessage.addListener((message) => {
+        if (message?.type === 'pong') finish(true);
+      });
+      port.onDisconnect.addListener(() => finish(false, chrome.runtime.lastError?.message || 'NATIVE_HOST_NOT_INSTALLED'));
+      port.postMessage({ type: 'ping' });
+    } catch (error) {
+      finish(false, String(error.message || error));
+    }
+  });
+}
 async function translateOneGoogleFree(text) {
   const url = `https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=auto&tl=fa&dt=t`;
   try {
@@ -959,7 +1047,7 @@ async function translateWordDictionary(word, sentence, cfg) {
 async function translateWordGoogleFree(word, sentence) {
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fa&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(word)}`;
   try {
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, {}, 15000);
     if (!res.ok) throw new Error('ERR_SERVER');
     const data = await res.json();
     
@@ -1008,152 +1096,6 @@ async function translateWordGoogleFree(word, sentence) {
 }
 
 
-/* ─────────── Explicit Chrome proxy bypass ───────────
- * Chrome exposes proxy settings at profile scope, not per extension request.
- * This opt-in mode therefore changes the regular Chrome profile to DIRECT.
- * It cannot bypass OS-level VPN/TUN routing.
- */
-const PROXY_BYPASS_BACKUP_KEY = 'ytfaChromeProxyBackup';
-
-function getChromeProxySettings() {
-  return new Promise((resolve, reject) => {
-    if (!chrome.proxy || !chrome.proxy.settings) {
-      reject(new Error('PROXY_API_UNAVAILABLE'));
-      return;
-    }
-    chrome.proxy.settings.get({ incognito: false }, (details) => {
-      const error = chrome.runtime.lastError;
-      if (error) {
-        reject(new Error('PROXY_SETTINGS_GET_FAILED: ' + error.message));
-        return;
-      }
-      resolve(details || {});
-    });
-  });
-}
-
-function setChromeProxySettings(value) {
-  return new Promise((resolve, reject) => {
-    chrome.proxy.settings.set({ value, scope: 'regular' }, () => {
-      const error = chrome.runtime.lastError;
-      if (error) {
-        reject(new Error('PROXY_SETTINGS_SET_FAILED: ' + error.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-function clearChromeProxySettings() {
-  return new Promise((resolve, reject) => {
-    chrome.proxy.settings.clear({ scope: 'regular' }, () => {
-      const error = chrome.runtime.lastError;
-      if (error) {
-        reject(new Error('PROXY_SETTINGS_CLEAR_FAILED: ' + error.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-async function setBrowserProxyBypass(enabled) {
-  const stored = await chrome.storage.local.get(PROXY_BYPASS_BACKUP_KEY);
-  const backup = stored[PROXY_BYPASS_BACKUP_KEY];
-
-  if (enabled) {
-    const current = await getChromeProxySettings();
-    if (
-      backup &&
-      current.value &&
-      current.value.mode === 'direct' &&
-      current.levelOfControl === 'controlled_by_this_extension'
-    ) {
-      return { enabled: true, alreadyApplied: true };
-    }
-
-    const canControl = current.levelOfControl === 'controllable_by_this_extension' ||
-      (backup && current.levelOfControl === 'controlled_by_this_extension');
-    if (!canControl) {
-      throw new Error('PROXY_SETTINGS_NOT_CONTROLLABLE');
-    }
-
-    if (!backup) {
-      await chrome.storage.local.set({
-        [PROXY_BYPASS_BACKUP_KEY]: {
-          originalValue: current.value || { mode: 'system' },
-          originalLevelOfControl: current.levelOfControl,
-          savedAt: Date.now()
-        }
-      });
-    }
-
-    try {
-      await setChromeProxySettings({ mode: 'direct' });
-      const verified = await getChromeProxySettings();
-      if (
-        !verified.value ||
-        verified.value.mode !== 'direct' ||
-        verified.levelOfControl !== 'controlled_by_this_extension'
-      ) {
-        throw new Error('PROXY_DIRECT_MODE_NOT_CONFIRMED');
-      }
-    } catch (error) {
-      // Keep the backup if restoration also fails, so the user can retry.
-      throw error;
-    }
-
-    return { enabled: true, alreadyApplied: false };
-  }
-
-  if (!backup || !backup.originalValue) {
-    return { enabled: false, restored: false, reason: 'NO_BACKUP' };
-  }
-
-  const current = await getChromeProxySettings();
-  if (
-    !current.value ||
-    current.value.mode !== 'direct' ||
-    current.levelOfControl !== 'controlled_by_this_extension'
-  ) {
-    // Do not overwrite a proxy configuration changed by the user or another extension.
-    await chrome.storage.local.remove(PROXY_BYPASS_BACKUP_KEY);
-    return { enabled: false, restored: false, reason: 'SETTINGS_CHANGED' };
-  }
-
-  if (backup.originalLevelOfControl === 'controllable_by_this_extension') {
-    // Remove our override so Chrome returns to the pre-extension/system setting owner.
-    await clearChromeProxySettings();
-  } else {
-    // Compatibility path for a backup made while this extension already owned the setting.
-    await setChromeProxySettings(backup.originalValue);
-  }
-  await chrome.storage.local.remove(PROXY_BYPASS_BACKUP_KEY);
-  return { enabled: false, restored: true };
-}
-
-async function getBrowserProxyStatus() {
-  const current = await getChromeProxySettings();
-  return {
-    mode: current.value && current.value.mode ? current.value.mode : 'unknown',
-    levelOfControl: current.levelOfControl || 'unknown',
-    directModeActive: Boolean(current.value && current.value.mode === 'direct'),
-    controlledByThisExtension: current.levelOfControl === 'controlled_by_this_extension'
-  };
-}
-
-chrome.runtime.onStartup.addListener(async () => {
-  try {
-    const cfg = await getConfig();
-    if (cfg.ignoreBrowserProxy) {
-      await setBrowserProxyBypass(true);
-    }
-  } catch (error) {
-    console.error('[ytfa] Could not re-apply direct Chrome proxy mode:', error);
-  }
-});
-
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'update') {
     chrome.tabs.create({ url: chrome.runtime.getURL('public/changelog.html') });
@@ -1161,19 +1103,46 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.type === 'SET_BROWSER_PROXY_BYPASS' || msg?.type === 'GET_BROWSER_PROXY_STATUS') {
+  if (msg?.type === 'GET_DIRECT_TRANSPORT_STATUS') {
+    if (!sender?.url || !sender.url.startsWith(chrome.runtime.getURL(''))) {
+      sendResponse({ ok: false, error: 'NOT_AUTHORIZED' });
+      return false;
+    }
+    checkNativeHost().then(status => sendResponse({ ok: true, ...status }));
+    return true;
+  }
+
+  if (msg?.type === 'DIRECT_FETCH') {
     if (!sender?.url || !sender.url.startsWith(chrome.runtime.getURL(''))) {
       sendResponse({ ok: false, error: 'NOT_AUTHORIZED' });
       return false;
     }
     (async () => {
       try {
-        if (msg.type === 'SET_BROWSER_PROXY_BYPASS') {
-          const result = await setBrowserProxyBypass(msg.enabled === true);
-          sendResponse({ ok: true, ...result });
-        } else {
-          sendResponse({ ok: true, ...(await getBrowserProxyStatus()) });
-        }
+        const result = await fetchWithTimeout(msg.url, msg.options || {}, Number(msg.timeoutMs) || 15000);
+        sendResponse({ ok: true, status: result.status, body: await result.text() });
+      } catch (error) {
+        sendResponse({ ok: false, error: String(error.message || error) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'FETCH_YOUTUBE_CAPTIONS_DIRECT') {
+    const tabUrl = sender?.tab?.url || '';
+    let target;
+    try { target = new URL(msg.url); } catch (_) {}
+    const trustedTab = sender?.id === chrome.runtime.id && /^https:\/\/www\.youtube\.com\//i.test(tabUrl);
+    const trustedTarget = target && target.protocol === 'https:' &&
+      ['www.youtube.com', 'youtube.com'].includes(target.hostname);
+    if (!trustedTab || !trustedTarget) {
+      sendResponse({ ok: false, error: 'NOT_AUTHORIZED' });
+      return false;
+    }
+    (async () => {
+      try {
+        const result = await fetchWithTimeout(target.href, {}, 15000);
+        sendResponse({ ok: true, status: result.status, body: await result.text() });
       } catch (error) {
         sendResponse({ ok: false, error: String(error.message || error) });
       }
