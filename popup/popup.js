@@ -2,6 +2,7 @@
 
 const DEFAULTS = {
   enabled: true,
+  ignoreBrowserProxy: false,
   provider: 'google_free',
   apiKey: '',
   geminiApiKey: '',
@@ -70,6 +71,7 @@ const $ = (id) => document.getElementById(id);
 // id -> { type } describing how each control maps to a setting.
 const FIELDS = {
   enabled: 'checked',
+  ignoreBrowserProxy: 'checked',
   provider: 'value',
   apiKey: 'value',
   geminiApiKey: 'value',
@@ -695,6 +697,68 @@ async function testOpenaiKey() {
   }
 }
 
+
+function setNetworkProxyStatus(message, isError = false) {
+  const status = $('networkProxyStatus');
+  if (!status) return;
+  status.className = isError ? 'status err' : 'status ok';
+  status.textContent = message;
+}
+
+async function refreshBrowserProxyStatus() {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'GET_BROWSER_PROXY_STATUS' });
+    if (!response || !response.ok) {
+      setNetworkProxyStatus('وضعیت پراکسی قابل خواندن نیست: ' + (response?.error || 'UNKNOWN'), true);
+      return;
+    }
+    if (current.ignoreBrowserProxy && response.directModeActive && response.controlledByThisExtension) {
+      setNetworkProxyStatus('حالت DIRECT فعال است؛ پراکسی Chrome برای کل پروفایل کنار گذاشته شده است.');
+    } else if (current.ignoreBrowserProxy) {
+      setNetworkProxyStatus('گزینه روشن است، اما Chrome هنوز حالت DIRECT را تأیید نکرده است.', true);
+    } else {
+      setNetworkProxyStatus('حالت عادی شبکه فعال است؛ تنظیمات فعلی پراکسی Chrome حفظ می‌شود.');
+    }
+  } catch (error) {
+    setNetworkProxyStatus('خطا در بررسی پراکسی مرورگر: ' + String(error.message || error), true);
+  }
+}
+
+async function applyBrowserProxySetting(enabled, checkbox) {
+  checkbox.disabled = true;
+  setNetworkProxyStatus(enabled ? 'در حال فعال‌سازی اتصال مستقیم Chrome…' : 'در حال بازیابی تنظیم قبلی پراکسی…');
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'SET_BROWSER_PROXY_BYPASS',
+      enabled
+    });
+    if (!response || !response.ok) {
+      throw new Error(response?.error || 'PROXY_OPERATION_FAILED');
+    }
+    if (enabled) {
+      setNetworkProxyStatus('حالت DIRECT فعال شد. پراکسی Chrome برای تمام تب‌های این پروفایل کنار گذاشته شده است.');
+    } else if (response.restored) {
+      setNetworkProxyStatus('تنظیم قبلی پراکسی Chrome بازیابی شد.');
+    } else {
+      setNetworkProxyStatus('حالت DIRECT غیرفعال شد؛ تنظیم پراکسی دیگری برای بازیابی وجود نداشت یا تنظیمات توسط عامل دیگری تغییر کرده بود.');
+    }
+  } catch (error) {
+    checkbox.checked = !enabled;
+    current.ignoreBrowserProxy = !enabled;
+    persist();
+    const message = String(error.message || error);
+    const readable = message.includes('PROXY_SETTINGS_NOT_CONTROLLABLE')
+      ? 'تنظیمات پراکسی تحت کنترل سیاست سازمانی یا افزونهٔ دیگری است و قابل تغییر نیست.'
+      : message.includes('PROXY_API_UNAVAILABLE')
+        ? 'مرورگر از API پراکسی Chrome پشتیبانی نمی‌کند.'
+        : message;
+    setNetworkProxyStatus('تغییر پراکسی انجام نشد: ' + readable, true);
+  } finally {
+    checkbox.disabled = false;
+    await refreshBrowserProxyStatus();
+  }
+}
+
 /* --- wire up --- */
 document.addEventListener('DOMContentLoaded', async () => {
   // Build custom select wrappers before hydrating so first render is correct
@@ -715,6 +779,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Keep range tracks live while dragging
     if (el.type === 'range') el.addEventListener('input', updateSliderTracks);
   }
+
+  $('ignoreBrowserProxy').addEventListener('change', (event) => {
+    applyBrowserProxySetting(event.target.checked, event.target);
+  });
+  await refreshBrowserProxyStatus();
 
   $('modelSelect').addEventListener('change', onModelChange);
   $('model').addEventListener('input', () => {
@@ -783,9 +852,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('testDeepseek').addEventListener('click', testDeepseekKey);
   $('testOpenai').addEventListener('click', testOpenaiKey);
 
-  $('reset').addEventListener('click', () => {
+  $('reset').addEventListener('click', async () => {
+    const shouldRestoreProxy = current.ignoreBrowserProxy === true;
     hydrate(DEFAULTS);
     persist();
+    if (shouldRestoreProxy) {
+      const checkbox = $('ignoreBrowserProxy');
+      await applyBrowserProxySetting(false, checkbox);
+    }
   });
   $('apply').addEventListener('click', applyToVideo);
 
