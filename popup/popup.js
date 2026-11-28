@@ -573,7 +573,7 @@ async function testKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/key', {
+    const res = await fetchThroughBackground('https://openrouter.ai/api/v1/key', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -600,7 +600,7 @@ async function testGeminiKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
+    const res = await fetchThroughBackground(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
     if (res.ok) {
       status.className = 'status ok';
       status.textContent = 'کلید معتبر است ✓';
@@ -625,7 +625,7 @@ async function testGrokKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.groq.com/openai/v1/models', {
+    const res = await fetchThroughBackground('https://api.groq.com/openai/v1/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -652,7 +652,7 @@ async function testDeepseekKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.deepseek.com/models', {
+    const res = await fetchThroughBackground('https://api.deepseek.com/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -679,7 +679,7 @@ async function testOpenaiKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.openai.com/v1/models', {
+    const res = await fetchThroughBackground('https://api.openai.com/v1/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -693,6 +693,39 @@ async function testOpenaiKey() {
     status.className = 'status err';
     status.textContent = 'خطا در اتصال به OpenAI.';
   }
+}
+
+
+
+function setNetworkProxyStatus(message, isError = false) {
+  const status = $('networkProxyStatus');
+  if (!status) return;
+  status.className = isError ? 'status err' : 'status ok';
+  status.textContent = message;
+}
+
+async function refreshDirectTransportStatus() {
+  try {
+    const result = await chrome.runtime.sendMessage({ type: 'GET_DIRECT_TRANSPORT_STATUS' });
+    if (result?.ok && result.ready) {
+      setNetworkProxyStatus('Native Host فعال است؛ پراکسی افزونه‌های Chrome روی درخواست‌های مترجم اعمال نمی‌شود.');
+    } else {
+      setNetworkProxyStatus('Native Host نصب یا اجرا نشده است. راهنمای README را برای نصب native-host دنبال کن.', true);
+    }
+  } catch (error) {
+    setNetworkProxyStatus('خطا در بررسی Native Host: ' + String(error.message || error), true);
+  }
+}
+
+async function fetchThroughBackground(url, options = {}) {
+  const result = await chrome.runtime.sendMessage({ type: 'DIRECT_FETCH', url, options, timeoutMs: 15000 });
+  if (!result || !result.ok) throw new Error(result?.error || 'DIRECT_HOST_NOT_INSTALLED');
+  return {
+    ok: result.status >= 200 && result.status < 300,
+    status: result.status,
+    text: async () => result.body,
+    json: async () => JSON.parse(result.body)
+  };
 }
 
 /* --- wire up --- */
@@ -715,6 +748,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Keep range tracks live while dragging
     if (el.type === 'range') el.addEventListener('input', updateSliderTracks);
   }
+
+  await refreshDirectTransportStatus();
 
   $('modelSelect').addEventListener('change', onModelChange);
   $('model').addEventListener('input', () => {

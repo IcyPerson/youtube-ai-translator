@@ -37,3 +37,5 @@ config.private.js
 src/config.private.js
 
 otherassets/
+# Rust Native Messaging host build output
+native-host/target/

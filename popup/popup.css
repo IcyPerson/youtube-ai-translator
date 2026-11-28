@@ -1336,3 +1336,13 @@ mark.hl-word {
   margin-top: 4px;
   line-height: 1.4;
 }
+
+/* ─── Network transport notice ──────────────────────────── */
+.network-warning {
+  padding: 9px 10px;
+  border: 1px solid rgba(0, 245, 212, 0.18);
+  border-radius: 8px;
+  background: rgba(0, 245, 212, 0.05);
+  color: #a7c9c4;
+  line-height: 1.7;
+}

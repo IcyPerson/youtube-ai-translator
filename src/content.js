@@ -1405,9 +1405,10 @@ function requestCaptions() {
 }
 
 async function fetchCues(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`captions ${res.status}`);
-  const data = await res.json();
+  const res = await chrome.runtime.sendMessage({ type: 'FETCH_YOUTUBE_CAPTIONS_DIRECT', url });
+  if (!res || !res.ok) throw new Error(res?.error || 'DIRECT_HOST_NOT_INSTALLED');
+  if (res.status < 200 || res.status >= 300) throw new Error(`captions ${res.status}`);
+  const data = JSON.parse(res.body);
   const events = data.events || [];
   const cues = [];
   for (const ev of events) {
