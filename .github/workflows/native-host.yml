@@ -1,0 +1,27 @@
+name: Native Host
+
+on:
+  pull_request:
+    paths:
+      - "native-host/**"
+      - ".github/workflows/native-host.yml"
+  push:
+    branches:
+      - main
+      - "feat/chrome-proxy-bypass"
+    paths:
+      - "native-host/**"
+      - ".github/workflows/native-host.yml"
+
+jobs:
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile Native Messaging host
+        run: cargo check --manifest-path native-host/Cargo.toml
