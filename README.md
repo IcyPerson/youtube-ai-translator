@@ -90,7 +90,7 @@ icons/                 ← آیکون‌های افزونه در سایزهای 
 3. از ریشهٔ مخزن دستور زیر را اجرا کن:
 
 ```bash
-./native-host/install.sh YOUR_EXTENSION_ID chrome
+bash native-host/install.sh YOUR_EXTENSION_ID chrome
 ```
 
 برای Chromium مقدار دوم را `chromium` قرار بده. نصب‌کننده باینری Rust را می‌سازد و manifest مربوط به Native Messaging را در مسیر کاربر نصب می‌کند. سپس افزونه را Reload کن. وضعیت Native Host در پنجرهٔ افزونه نمایش داده می‌شود.
@@ -100,4 +100,4 @@ icons/                 ← آیکون‌های افزونه در سایزهای 
 - فقط درخواست‌های خود افزونه از Native Host استفاده می‌کنند؛ تب‌ها و تنظیمات پراکسی Chrome تغییر نمی‌کنند.
 - Native Host با `reqwest::blocking::ClientBuilder::no_proxy()` پراکسی‌های HTTP/SOCKS مبتنی بر متغیرهای محیطی را نیز غیرفعال می‌کند.
 - VPN سیستمی، TUN، فایروال و routeهای اجباری همچنان روی سوکت‌های سیستم‌عامل اثر دارند؛ این طراحی آن‌ها را دور نمی‌زند.
-- حذف نصب: `./native-host/uninstall.sh chrome` (برای Chromium مقدار `chromium` را بده).
+- حذف نصب: `bash native-host/uninstall.sh chrome` (برای Chromium مقدار `chromium` را بده).
