@@ -2,7 +2,6 @@
 
 const DEFAULTS = {
   enabled: true,
-  ignoreBrowserProxy: false,
   provider: 'google_free',
   apiKey: '',
   geminiApiKey: '',
@@ -71,7 +70,6 @@ const $ = (id) => document.getElementById(id);
 // id -> { type } describing how each control maps to a setting.
 const FIELDS = {
   enabled: 'checked',
-  ignoreBrowserProxy: 'checked',
   provider: 'value',
   apiKey: 'value',
   geminiApiKey: 'value',
@@ -575,7 +573,7 @@ async function testKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/key', {
+    const res = await fetchThroughBackground('https://openrouter.ai/api/v1/key', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -602,7 +600,7 @@ async function testGeminiKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
+    const res = await fetchThroughBackground(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
     if (res.ok) {
       status.className = 'status ok';
       status.textContent = 'کلید معتبر است ✓';
@@ -627,7 +625,7 @@ async function testGrokKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.groq.com/openai/v1/models', {
+    const res = await fetchThroughBackground('https://api.groq.com/openai/v1/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -654,7 +652,7 @@ async function testDeepseekKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.deepseek.com/models', {
+    const res = await fetchThroughBackground('https://api.deepseek.com/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -681,7 +679,7 @@ async function testOpenaiKey() {
   status.className = 'status loading';
   status.textContent = 'در حال بررسی…';
   try {
-    const res = await fetch('https://api.openai.com/v1/models', {
+    const res = await fetchThroughBackground('https://api.openai.com/v1/models', {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (res.ok) {
@@ -698,6 +696,7 @@ async function testOpenaiKey() {
 }
 
 
+
 function setNetworkProxyStatus(message, isError = false) {
   const status = $('networkProxyStatus');
   if (!status) return;
@@ -705,60 +704,28 @@ function setNetworkProxyStatus(message, isError = false) {
   status.textContent = message;
 }
 
-async function refreshBrowserProxyStatus() {
+async function refreshDirectTransportStatus() {
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'GET_BROWSER_PROXY_STATUS' });
-    if (!response || !response.ok) {
-      setNetworkProxyStatus('وضعیت پراکسی قابل خواندن نیست: ' + (response?.error || 'UNKNOWN'), true);
-      return;
-    }
-    if (current.ignoreBrowserProxy && response.directModeActive && response.controlledByThisExtension) {
-      setNetworkProxyStatus('حالت DIRECT فعال است؛ پراکسی Chrome برای کل پروفایل کنار گذاشته شده است.');
-    } else if (current.ignoreBrowserProxy) {
-      setNetworkProxyStatus('گزینه روشن است، اما Chrome هنوز حالت DIRECT را تأیید نکرده است.', true);
+    const result = await chrome.runtime.sendMessage({ type: 'GET_DIRECT_TRANSPORT_STATUS' });
+    if (result?.ok && result.ready) {
+      setNetworkProxyStatus('Native Host فعال است؛ پراکسی افزونه‌های Chrome روی درخواست‌های مترجم اعمال نمی‌شود.');
     } else {
-      setNetworkProxyStatus('حالت عادی شبکه فعال است؛ تنظیمات فعلی پراکسی Chrome حفظ می‌شود.');
+      setNetworkProxyStatus('Native Host نصب یا اجرا نشده است. راهنمای README را برای نصب native-host دنبال کن.', true);
     }
   } catch (error) {
-    setNetworkProxyStatus('خطا در بررسی پراکسی مرورگر: ' + String(error.message || error), true);
+    setNetworkProxyStatus('خطا در بررسی Native Host: ' + String(error.message || error), true);
   }
 }
 
-async function applyBrowserProxySetting(enabled, checkbox) {
-  checkbox.disabled = true;
-  let operationSucceeded = false;
-  setNetworkProxyStatus(enabled ? 'در حال فعال‌سازی اتصال مستقیم Chrome…' : 'در حال بازیابی تنظیم قبلی پراکسی…');
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: 'SET_BROWSER_PROXY_BYPASS',
-      enabled
-    });
-    if (!response || !response.ok) {
-      throw new Error(response?.error || 'PROXY_OPERATION_FAILED');
-    }
-    operationSucceeded = true;
-    if (enabled) {
-      setNetworkProxyStatus('حالت DIRECT فعال شد. پراکسی Chrome برای تمام تب‌های این پروفایل کنار گذاشته شده است.');
-    } else if (response.restored) {
-      setNetworkProxyStatus('تنظیم قبلی پراکسی Chrome بازیابی شد.');
-    } else {
-      setNetworkProxyStatus('حالت DIRECT غیرفعال شد؛ تنظیم پراکسی دیگری برای بازیابی وجود نداشت یا تنظیمات توسط عامل دیگری تغییر کرده بود.');
-    }
-  } catch (error) {
-    checkbox.checked = !enabled;
-    current.ignoreBrowserProxy = !enabled;
-    persist();
-    const message = String(error.message || error);
-    const readable = message.includes('PROXY_SETTINGS_NOT_CONTROLLABLE')
-      ? 'تنظیمات پراکسی تحت کنترل سیاست سازمانی یا افزونهٔ دیگری است و قابل تغییر نیست.'
-      : message.includes('PROXY_API_UNAVAILABLE')
-        ? 'مرورگر از API پراکسی Chrome پشتیبانی نمی‌کند.'
-        : message;
-    setNetworkProxyStatus('تغییر پراکسی انجام نشد: ' + readable, true);
-  } finally {
-    checkbox.disabled = false;
-    if (operationSucceeded) await refreshBrowserProxyStatus();
-  }
+async function fetchThroughBackground(url, options = {}) {
+  const result = await chrome.runtime.sendMessage({ type: 'DIRECT_FETCH', url, options, timeoutMs: 15000 });
+  if (!result || !result.ok) throw new Error(result?.error || 'DIRECT_HOST_NOT_INSTALLED');
+  return {
+    ok: result.status >= 200 && result.status < 300,
+    status: result.status,
+    text: async () => result.body,
+    json: async () => JSON.parse(result.body)
+  };
 }
 
 /* --- wire up --- */
@@ -782,10 +749,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.type === 'range') el.addEventListener('input', updateSliderTracks);
   }
 
-  $('ignoreBrowserProxy').addEventListener('change', (event) => {
-    applyBrowserProxySetting(event.target.checked, event.target);
-  });
-  await refreshBrowserProxyStatus();
+  await refreshDirectTransportStatus();
 
   $('modelSelect').addEventListener('change', onModelChange);
   $('model').addEventListener('input', () => {
@@ -854,14 +818,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('testDeepseek').addEventListener('click', testDeepseekKey);
   $('testOpenai').addEventListener('click', testOpenaiKey);
 
-  $('reset').addEventListener('click', async () => {
-    const shouldRestoreProxy = current.ignoreBrowserProxy === true;
+  $('reset').addEventListener('click', () => {
     hydrate(DEFAULTS);
     persist();
-    if (shouldRestoreProxy) {
-      const checkbox = $('ignoreBrowserProxy');
-      await applyBrowserProxySetting(false, checkbox);
-    }
   });
   $('apply').addEventListener('click', applyToVideo);
 
