@@ -38,6 +38,7 @@ async function throttleRequest(rpm) {
 
 const DEFAULTS = {
   enabled: true,
+  ignoreBrowserProxy: false,
   provider: 'google_free',
   apiKey: '',
   geminiApiKey: '',
@@ -1006,6 +1007,133 @@ async function translateWordGoogleFree(word, sentence) {
   }
 }
 
+
+/* ─────────── Explicit Chrome proxy bypass ───────────
+ * Chrome exposes proxy settings at profile scope, not per extension request.
+ * This opt-in mode therefore changes the regular Chrome profile to DIRECT.
+ * It cannot bypass OS-level VPN/TUN routing.
+ */
+const PROXY_BYPASS_BACKUP_KEY = 'ytfaChromeProxyBackup';
+
+function getChromeProxySettings() {
+  return new Promise((resolve, reject) => {
+    if (!chrome.proxy || !chrome.proxy.settings) {
+      reject(new Error('PROXY_API_UNAVAILABLE'));
+      return;
+    }
+    chrome.proxy.settings.get({ incognito: false }, (details) => {
+      const error = chrome.runtime.lastError;
+      if (error) {
+        reject(new Error('PROXY_SETTINGS_GET_FAILED: ' + error.message));
+        return;
+      }
+      resolve(details || {});
+    });
+  });
+}
+
+function setChromeProxySettings(value) {
+  return new Promise((resolve, reject) => {
+    chrome.proxy.settings.set({ value, scope: 'regular' }, () => {
+      const error = chrome.runtime.lastError;
+      if (error) {
+        reject(new Error('PROXY_SETTINGS_SET_FAILED: ' + error.message));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+async function setBrowserProxyBypass(enabled) {
+  const stored = await chrome.storage.local.get(PROXY_BYPASS_BACKUP_KEY);
+  const backup = stored[PROXY_BYPASS_BACKUP_KEY];
+
+  if (enabled) {
+    const current = await getChromeProxySettings();
+    if (
+      backup &&
+      current.value &&
+      current.value.mode === 'direct' &&
+      current.levelOfControl === 'controlled_by_this_extension'
+    ) {
+      return { enabled: true, alreadyApplied: true };
+    }
+
+    const canControl = current.levelOfControl === 'controllable_by_this_extension' ||
+      current.levelOfControl === 'controlled_by_this_extension';
+    if (!canControl) {
+      throw new Error('PROXY_SETTINGS_NOT_CONTROLLABLE');
+    }
+
+    if (!backup) {
+      await chrome.storage.local.set({
+        [PROXY_BYPASS_BACKUP_KEY]: {
+          originalValue: current.value || { mode: 'system' },
+          savedAt: Date.now()
+        }
+      });
+    }
+
+    try {
+      await setChromeProxySettings({ mode: 'direct' });
+      const verified = await getChromeProxySettings();
+      if (
+        !verified.value ||
+        verified.value.mode !== 'direct' ||
+        verified.levelOfControl !== 'controlled_by_this_extension'
+      ) {
+        throw new Error('PROXY_DIRECT_MODE_NOT_CONFIRMED');
+      }
+    } catch (error) {
+      // Keep the backup if restoration also fails, so the user can retry.
+      throw error;
+    }
+
+    return { enabled: true, alreadyApplied: false };
+  }
+
+  if (!backup || !backup.originalValue) {
+    return { enabled: false, restored: false, reason: 'NO_BACKUP' };
+  }
+
+  const current = await getChromeProxySettings();
+  if (
+    !current.value ||
+    current.value.mode !== 'direct' ||
+    current.levelOfControl !== 'controlled_by_this_extension'
+  ) {
+    // Do not overwrite a proxy configuration changed by the user or another extension.
+    await chrome.storage.local.remove(PROXY_BYPASS_BACKUP_KEY);
+    return { enabled: false, restored: false, reason: 'SETTINGS_CHANGED' };
+  }
+
+  await setChromeProxySettings(backup.originalValue);
+  await chrome.storage.local.remove(PROXY_BYPASS_BACKUP_KEY);
+  return { enabled: false, restored: true };
+}
+
+async function getBrowserProxyStatus() {
+  const current = await getChromeProxySettings();
+  return {
+    mode: current.value && current.value.mode ? current.value.mode : 'unknown',
+    levelOfControl: current.levelOfControl || 'unknown',
+    directModeActive: Boolean(current.value && current.value.mode === 'direct'),
+    controlledByThisExtension: current.levelOfControl === 'controlled_by_this_extension'
+  };
+}
+
+chrome.runtime.onStartup.addListener(async () => {
+  try {
+    const cfg = await getConfig();
+    if (cfg.ignoreBrowserProxy) {
+      await setBrowserProxyBypass(true);
+    }
+  } catch (error) {
+    console.error('[ytfa] Could not re-apply direct Chrome proxy mode:', error);
+  }
+});
+
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'update') {
     chrome.tabs.create({ url: chrome.runtime.getURL('public/changelog.html') });
@@ -1013,6 +1141,26 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'SET_BROWSER_PROXY_BYPASS' || msg?.type === 'GET_BROWSER_PROXY_STATUS') {
+    if (!sender?.url || !sender.url.startsWith(chrome.runtime.getURL(''))) {
+      sendResponse({ ok: false, error: 'NOT_AUTHORIZED' });
+      return false;
+    }
+    (async () => {
+      try {
+        if (msg.type === 'SET_BROWSER_PROXY_BYPASS') {
+          const result = await setBrowserProxyBypass(msg.enabled === true);
+          sendResponse({ ok: true, ...result });
+        } else {
+          sendResponse({ ok: true, ...(await getBrowserProxyStatus()) });
+        }
+      } catch (error) {
+        sendResponse({ ok: false, error: String(error.message || error) });
+      }
+    })();
+    return true;
+  }
+
   if (msg?.type === 'TRANSLATE') {
     (async () => {
       try {
