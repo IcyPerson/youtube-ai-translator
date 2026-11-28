@@ -259,6 +259,21 @@
         <div id="status" class="status"></div>
       </section>
 
+      <!-- Browser networking -->
+      <section class="card">
+        <h2>شبکه و پراکسی مرورگر</h2>
+        <label class="check network-check">
+          <input type="checkbox" id="ignoreBrowserProxy" />
+          <span>نادیده گرفتن پراکسی تنظیم‌شده در Chrome</span>
+        </label>
+        <p class="info-text network-warning">
+          با فعال‌سازی، تنظیم پراکسی Chrome (از جمله HTTP، SOCKS و PAC) برای کل پروفایل مرورگر روی DIRECT قرار می‌گیرد؛
+          بنابراین روی تب‌های دیگر هم اثر دارد. تنظیم قبلی هنگام خاموش‌کردن بازیابی می‌شود.
+          این گزینه VPN سیستم‌عامل، TUN، فایروال یا مسیریابی اجباری را دور نمی‌زند.
+        </p>
+        <div id="networkProxyStatus" class="status"></div>
+      </section>
+
       <!-- Display -->
       <section class="card">
         <h2>نمایش</h2>
