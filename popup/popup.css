@@ -1337,19 +1337,12 @@ mark.hl-word {
   line-height: 1.4;
 }
 
-/* ─── Network mode notice ───────────────────────────────── */
-.network-check {
-  align-items: flex-start;
-}
-
-.network-check span {
-  line-height: 1.7;
-}
-
+/* ─── Network transport notice ──────────────────────────── */
 .network-warning {
   padding: 9px 10px;
-  border: 1px solid rgba(255, 107, 107, 0.22);
+  border: 1px solid rgba(0, 245, 212, 0.18);
   border-radius: 8px;
-  background: rgba(255, 107, 107, 0.06);
-  color: #d6a0a0;
+  background: rgba(0, 245, 212, 0.05);
+  color: #a7c9c4;
+  line-height: 1.7;
 }
