@@ -1045,6 +1045,19 @@ function setChromeProxySettings(value) {
   });
 }
 
+function clearChromeProxySettings() {
+  return new Promise((resolve, reject) => {
+    chrome.proxy.settings.clear({ scope: 'regular' }, () => {
+      const error = chrome.runtime.lastError;
+      if (error) {
+        reject(new Error('PROXY_SETTINGS_CLEAR_FAILED: ' + error.message));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
 async function setBrowserProxyBypass(enabled) {
   const stored = await chrome.storage.local.get(PROXY_BYPASS_BACKUP_KEY);
   const backup = stored[PROXY_BYPASS_BACKUP_KEY];
@@ -1061,7 +1074,7 @@ async function setBrowserProxyBypass(enabled) {
     }
 
     const canControl = current.levelOfControl === 'controllable_by_this_extension' ||
-      current.levelOfControl === 'controlled_by_this_extension';
+      (backup && current.levelOfControl === 'controlled_by_this_extension');
     if (!canControl) {
       throw new Error('PROXY_SETTINGS_NOT_CONTROLLABLE');
     }
@@ -1070,6 +1083,7 @@ async function setBrowserProxyBypass(enabled) {
       await chrome.storage.local.set({
         [PROXY_BYPASS_BACKUP_KEY]: {
           originalValue: current.value || { mode: 'system' },
+          originalLevelOfControl: current.levelOfControl,
           savedAt: Date.now()
         }
       });
@@ -1108,7 +1122,13 @@ async function setBrowserProxyBypass(enabled) {
     return { enabled: false, restored: false, reason: 'SETTINGS_CHANGED' };
   }
 
-  await setChromeProxySettings(backup.originalValue);
+  if (backup.originalLevelOfControl === 'controllable_by_this_extension') {
+    // Remove our override so Chrome returns to the pre-extension/system setting owner.
+    await clearChromeProxySettings();
+  } else {
+    // Compatibility path for a backup made while this extension already owned the setting.
+    await setChromeProxySettings(backup.originalValue);
+  }
   await chrome.storage.local.remove(PROXY_BYPASS_BACKUP_KEY);
   return { enabled: false, restored: true };
 }
