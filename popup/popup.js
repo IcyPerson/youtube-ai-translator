@@ -726,6 +726,7 @@ async function refreshBrowserProxyStatus() {
 
 async function applyBrowserProxySetting(enabled, checkbox) {
   checkbox.disabled = true;
+  let operationSucceeded = false;
   setNetworkProxyStatus(enabled ? 'در حال فعال‌سازی اتصال مستقیم Chrome…' : 'در حال بازیابی تنظیم قبلی پراکسی…');
   try {
     const response = await chrome.runtime.sendMessage({
@@ -735,6 +736,7 @@ async function applyBrowserProxySetting(enabled, checkbox) {
     if (!response || !response.ok) {
       throw new Error(response?.error || 'PROXY_OPERATION_FAILED');
     }
+    operationSucceeded = true;
     if (enabled) {
       setNetworkProxyStatus('حالت DIRECT فعال شد. پراکسی Chrome برای تمام تب‌های این پروفایل کنار گذاشته شده است.');
     } else if (response.restored) {
@@ -755,7 +757,7 @@ async function applyBrowserProxySetting(enabled, checkbox) {
     setNetworkProxyStatus('تغییر پراکسی انجام نشد: ' + readable, true);
   } finally {
     checkbox.disabled = false;
-    await refreshBrowserProxyStatus();
+    if (operationSucceeded) await refreshBrowserProxyStatus();
   }
 }
 
